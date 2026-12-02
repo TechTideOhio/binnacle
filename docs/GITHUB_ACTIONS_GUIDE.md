@@ -102,3 +102,27 @@ binnacle run --pointer /passed assay repo .
 # Capture raw tool stdout for GitHub step summaries
 binnacle run --pointer /stdout weir gate --spec evals/weir.toml >> "$GITHUB_STEP_SUMMARY"
 ```
+
+---
+
+## 4. Surfacing Engine Health in GitHub Code Scanning (SARIF)
+
+`binnacle doctor --format sarif` emits a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) document. Each missing or unresponsive engine becomes one `error`-level result with rule id `binnacle/<tool>`; a fully healthy stack produces an empty `results` array. Exit codes are unchanged (`0` healthy, `1` unhealthy), so the document is still printed when the gate fails.
+
+Because the doctor step fails the job when an engine is unhealthy, the upload step must use `if: always()`:
+
+```yaml
+    permissions:
+      security-events: write   # required to upload SARIF
+    steps:
+      - name: Binnacle Healthcheck (SARIF)
+        run: binnacle doctor --format sarif > binnacle.sarif
+
+      - name: Upload SARIF to Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: binnacle.sarif
+```
+
+> **Note**: SARIF results must carry a location, but an engine that is not installed has no source file, so findings are anchored to the repository `README.md`. `binnacle table --format sarif` is rejected with exit code `2`, because the step table lists tools rather than reporting findings.

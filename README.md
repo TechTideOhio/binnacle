@@ -139,10 +139,11 @@ binnacle table --format markdown
 
 ### Healthcheck All 15 Tools
 ```bash
-# Inspect all 15 engines (JSON, aligned table, or PR-ready Markdown)
+# Inspect all 15 engines (JSON, aligned table, PR-ready Markdown, or SARIF 2.1.0)
 binnacle doctor
 binnacle doctor --format table
 binnacle doctor --format markdown
+binnacle doctor --format sarif > binnacle.sarif   # for GitHub Code Scanning
 
 # Automatically compile any missing local sibling tool crates in release mode first
 binnacle doctor --build --format table

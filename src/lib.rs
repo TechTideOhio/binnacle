@@ -109,6 +109,7 @@ pub enum OutputFormat {
     Json,
     Table,
     Markdown,
+    Sarif,
 }
 
 impl OutputFormat {
@@ -117,8 +118,9 @@ impl OutputFormat {
             "json" => Ok(Self::Json),
             "table" => Ok(Self::Table),
             "markdown" | "md" => Ok(Self::Markdown),
+            "sarif" => Ok(Self::Sarif),
             other => Err(format!(
-                "unknown output format '{other}' (expected json, table, or markdown)"
+                "unknown output format '{other}' (expected json, table, markdown, or sarif)"
             )),
         }
     }
@@ -370,10 +372,96 @@ pub fn format_steps(format: OutputFormat) -> Result<String, String> {
             }
             Ok(out)
         }
+        OutputFormat::Sarif => Err(
+            "the step table has no SARIF form (SARIF reports findings); use `binnacle doctor --format sarif`"
+                .to_owned(),
+        ),
     }
 }
 
-/// Render `doctor` healthcheck rows in JSON, aligned ASCII table, or Markdown format.
+/// SARIF schema URL emitted in the `$schema` property.
+const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
+
+/// Repository-relative file that SARIF results are attached to. GitHub Code Scanning
+/// expects every result to carry a location, but a missing or unresponsive engine has no
+/// source file of its own, so findings are anchored to the repository README.
+const SARIF_LOCATION_URI: &str = "README.md";
+
+/// Build a SARIF 2.1.0 document from `doctor` healthcheck rows.
+///
+/// One rule is declared per evaluation engine (`binnacle/<tool>`). Each engine that is
+/// missing or does not respond to `--help` becomes one `error`-level result, so a healthy
+/// stack yields an empty `results` array and anything else fails closed.
+#[must_use]
+pub fn doctor_sarif(rows: &[DoctorRow]) -> serde_json::Value {
+    let rules: Vec<_> = STEPS
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": format!("binnacle/{}", s.tool),
+                "shortDescription": {
+                    "text": format!("Step {}: `{}` engine ({}) is not healthy", s.step, s.tool, s.name)
+                },
+                "fullDescription": {
+                    "text": format!(
+                        "binnacle could not find a `{}` binary, or it did not exit successfully for `--help`.",
+                        s.tool
+                    )
+                },
+                "help": {
+                    "text": format!(
+                        "Build or install `{}` so it is discoverable from --root, ~/.cargo/bin, or PATH. `binnacle doctor --build` compiles missing sibling engines.",
+                        s.tool
+                    )
+                },
+                "defaultConfiguration": {"level": "error"}
+            })
+        })
+        .collect();
+
+    let results: Vec<_> = rows
+        .iter()
+        .filter(|r| !r.responds)
+        .map(|r| {
+            let text = match &r.binary {
+                Some(bin) => format!(
+                    "Step {}: `{}` was found at {bin} but did not respond to --help",
+                    r.step, r.tool
+                ),
+                None => format!("Step {}: `{}` binary was not found", r.step, r.tool),
+            };
+            serde_json::json!({
+                "ruleId": format!("binnacle/{}", r.tool),
+                "level": "error",
+                "message": {"text": text},
+                "locations": [{
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": SARIF_LOCATION_URI},
+                        "region": {"startLine": 1}
+                    }
+                }]
+            })
+        })
+        .collect();
+
+    serde_json::json!({
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "binnacle",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "informationUri": "https://github.com/TechTideOhio/binnacle",
+                    "rules": rules
+                }
+            },
+            "results": results
+        }]
+    })
+}
+
+/// Render `doctor` healthcheck rows in JSON, aligned ASCII table, Markdown, or SARIF format.
 pub fn format_doctor(rows: &[DoctorRow], format: OutputFormat) -> Result<String, String> {
     match format {
         OutputFormat::Json => serde_json::to_string_pretty(rows)
@@ -436,5 +524,134 @@ pub fn format_doctor(rows: &[DoctorRow], format: OutputFormat) -> Result<String,
             }
             Ok(out)
         }
+        OutputFormat::Sarif => serde_json::to_string_pretty(&doctor_sarif(rows))
+            .map_err(|e| format!("could not serialize SARIF report: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod sarif_tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn row(step: u8, tool: &'static str, binary: Option<&str>, responds: bool) -> DoctorRow {
+        DoctorRow {
+            step,
+            tool,
+            binary: binary.map(str::to_owned),
+            responds,
+        }
+    }
+
+    fn results(doc: &Value) -> &Vec<Value> {
+        doc["runs"][0]["results"].as_array().expect("results array")
+    }
+
+    #[test]
+    fn parse_accepts_sarif_and_error_lists_it() {
+        assert_eq!(OutputFormat::parse("sarif"), Ok(OutputFormat::Sarif));
+        let err = OutputFormat::parse("xml").expect_err("xml is not a format");
+        assert!(err.contains("sarif"), "error should advertise sarif: {err}");
+    }
+
+    #[test]
+    fn healthy_stack_has_empty_results_and_declares_one_rule_per_engine() {
+        let rows: Vec<_> = STEPS
+            .iter()
+            .map(|s| row(s.step, s.tool, Some("/bin/x"), true))
+            .collect();
+        let doc = doctor_sarif(&rows);
+        assert_eq!(results(&doc).len(), 0);
+        let rules = doc["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .expect("rules array");
+        assert_eq!(rules.len(), STEPS.len());
+    }
+
+    #[test]
+    fn document_has_required_top_level_shape() {
+        let doc = doctor_sarif(&[]);
+        assert_eq!(doc["version"], "2.1.0");
+        assert_eq!(doc["$schema"], SARIF_SCHEMA);
+        assert_eq!(doc["runs"].as_array().expect("runs").len(), 1);
+        assert_eq!(doc["runs"][0]["tool"]["driver"]["name"], "binnacle");
+        assert_eq!(
+            doc["runs"][0]["tool"]["driver"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    #[test]
+    fn each_unhealthy_engine_is_one_error_result_and_healthy_ones_are_omitted() {
+        let rows = [
+            row(1, "reval", Some("/opt/reval"), false),
+            row(2, "gild", Some("/opt/gild"), true),
+            row(6, "keel", None, false),
+        ];
+        let doc = doctor_sarif(&rows);
+        let res = results(&doc);
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0]["ruleId"], "binnacle/reval");
+        assert_eq!(res[1]["ruleId"], "binnacle/keel");
+        for r in res {
+            assert_eq!(r["level"], "error");
+        }
+        let reval_msg = res[0]["message"]["text"].as_str().expect("message");
+        assert!(reval_msg.contains("/opt/reval") && reval_msg.contains("did not respond"));
+        let keel_msg = res[1]["message"]["text"].as_str().expect("message");
+        assert!(keel_msg.contains("keel") && keel_msg.contains("not found"));
+    }
+
+    #[test]
+    fn every_result_has_a_location_and_references_a_declared_rule() {
+        let rows = [row(3, "tessel", None, false), row(4, "assay", None, false)];
+        let doc = doctor_sarif(&rows);
+        let rule_ids: Vec<&str> = doc["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .expect("rules")
+            .iter()
+            .map(|r| r["id"].as_str().expect("rule id"))
+            .collect();
+        for r in results(&doc) {
+            let uri = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                .as_str()
+                .expect("location uri");
+            assert_ne!(uri, "");
+            assert!(rule_ids.contains(&r["ruleId"].as_str().expect("ruleId")));
+        }
+    }
+
+    #[test]
+    fn rules_carry_the_properties_github_requires_and_ids_are_unique() {
+        let doc = doctor_sarif(&[]);
+        let rules = doc["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .expect("rules");
+        let mut seen = std::collections::HashSet::new();
+        for r in rules {
+            assert!(seen.insert(r["id"].as_str().expect("id").to_owned()));
+            for ptr in [
+                "/shortDescription/text",
+                "/fullDescription/text",
+                "/help/text",
+            ] {
+                let text = r.pointer(ptr).and_then(Value::as_str).unwrap_or("");
+                assert!(!text.is_empty(), "rule {} missing {ptr}", r["id"]);
+            }
+        }
+    }
+
+    #[test]
+    fn format_doctor_sarif_is_parseable_json() {
+        let rows = [row(5, "tide-rill", None, false)];
+        let text = format_doctor(&rows, OutputFormat::Sarif).expect("render sarif");
+        let doc: Value = serde_json::from_str(&text).expect("valid JSON");
+        assert_eq!(doc["runs"][0]["results"][0]["ruleId"], "binnacle/tide-rill");
+    }
+
+    #[test]
+    fn step_table_refuses_sarif_instead_of_emitting_an_empty_all_clear() {
+        let err = format_steps(OutputFormat::Sarif).expect_err("table has no sarif form");
+        assert!(err.contains("doctor"));
     }
 }

@@ -5,7 +5,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...]";
+const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown|sarif>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...]";
 
 fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
@@ -34,7 +34,9 @@ fn parse_format_args(
         match args[idx].as_str() {
             "--format" => {
                 let Some(raw) = args.get(idx + 1) else {
-                    return Err("--format needs a value: json, table, or markdown".to_owned());
+                    return Err(
+                        "--format needs a value: json, table, markdown, or sarif".to_owned()
+                    );
                 };
                 format = OutputFormat::parse(raw)?;
                 idx += 2;
@@ -167,7 +169,7 @@ fn main() -> ExitCode {
             }
             Some("--format") => {
                 let Some(raw) = args.get(1) else {
-                    eprintln!("error: --format needs a value: json, table, or markdown");
+                    eprintln!("error: --format needs a value: json, table, markdown, or sarif");
                     return ExitCode::from(2);
                 };
                 match OutputFormat::parse(raw) {

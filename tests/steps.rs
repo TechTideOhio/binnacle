@@ -389,3 +389,50 @@ fn quiet_flag_suppresses_stdout_and_preserves_exit_codes() {
     assert_eq!(fail.status.code(), Some(1));
     assert_eq!(fail.stdout, b"");
 }
+
+#[test]
+fn doctor_sarif_through_binary_is_valid_and_exit_code_matches_results() {
+    let root = stub_root("doctor_sarif_cli");
+    let out = binnacle(&root, &["doctor", "--format", "sarif"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .expect("stdout must be exactly one SARIF JSON document");
+
+    assert_eq!(doc["version"], "2.1.0");
+    assert_eq!(doc["runs"][0]["tool"]["driver"]["name"], "binnacle");
+    let results = doc["runs"][0]["results"].as_array().expect("results");
+
+    // Fail-closed: exit 0 only when no engine is reported, exit 1 otherwise.
+    let expected_exit = i32::from(!results.is_empty());
+    assert_eq!(out.status.code(), Some(expected_exit));
+
+    // The stub `keel` does not answer `--help` successfully, so it must be reported.
+    let keel = results
+        .iter()
+        .find(|r| r["ruleId"] == "binnacle/keel")
+        .expect("keel should be reported as unhealthy");
+    assert_eq!(keel["level"], "error");
+    assert!(keel["message"]["text"]
+        .as_str()
+        .expect("message")
+        .contains("did not respond"));
+}
+
+#[test]
+fn global_format_flag_selects_sarif_for_doctor() {
+    let root = stub_root("doctor_sarif_global");
+    let out = binnacle(&root, &["--format", "sarif", "doctor"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("SARIF JSON");
+    assert_eq!(doc["version"], "2.1.0");
+}
+
+#[test]
+fn table_sarif_is_a_usage_error_with_no_stdout() {
+    let root = stub_root("table_sarif_cli");
+    let out = binnacle(&root, &["table", "--format", "sarif"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        out.stdout.is_empty(),
+        "must not print a misleading document"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("doctor --format sarif"));
+}
