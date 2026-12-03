@@ -389,3 +389,94 @@ fn quiet_flag_suppresses_stdout_and_preserves_exit_codes() {
     assert_eq!(fail.status.code(), Some(1));
     assert_eq!(fail.stdout, b"");
 }
+
+#[test]
+fn completions_print_a_script_with_every_tool_for_each_shell() {
+    let root = std::path::Path::new(".");
+    for shell in ["bash", "zsh", "fish", "powershell"] {
+        let out = binnacle(root, &["completions", shell]);
+        assert_eq!(out.status.code(), Some(0), "{shell}");
+        assert!(out.stderr.is_empty(), "{shell} wrote to stderr");
+        let text = String::from_utf8_lossy(&out.stdout);
+        for step in &binnacle::STEPS {
+            assert!(text.contains(step.tool), "{shell} lacks {}", step.tool);
+        }
+    }
+}
+
+#[test]
+fn completions_usage_errors_exit_2_with_empty_stdout() {
+    let root = std::path::Path::new(".");
+    for args in [
+        &["completions"][..],
+        &["completions", "tcsh"],
+        &["completions", "bash", "extra"],
+    ] {
+        let out = binnacle(root, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        // A partial script on stdout would be sourced by `source <(...)`.
+        assert!(out.stdout.is_empty(), "{args:?} printed to stdout");
+        assert!(!out.stderr.is_empty(), "{args:?} gave no error");
+    }
+}
+
+/// Source the generated bash script and ask it to complete the last word of `words`.
+#[cfg(unix)]
+fn bash_complete(words: &[&str]) -> Vec<String> {
+    let script = binnacle::completions::script(binnacle::completions::Shell::Bash);
+    let program = format!(
+        "{script}\nCOMP_WORDS=(\"$@\")\nCOMP_CWORD=$(($# - 1))\n_binnacle\nprintf '%s\\n' \"${{COMPREPLY[@]}}\"\n"
+    );
+    let out = std::process::Command::new("bash")
+        .args(["-c", &program, "bash"])
+        .args(words)
+        .output()
+        .expect("bash should launch");
+    assert!(
+        out.status.success() && out.stderr.is_empty(),
+        "bash failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+#[cfg(unix)]
+fn bash_script_completes_tools_and_flags_like_the_parser_accepts_them() {
+    let has = |words: &[&str], item: &str| bash_complete(words).iter().any(|c| c == item);
+
+    assert!(has(&["binnacle", ""], "run"));
+    assert!(has(&["binnacle", ""], "completions"));
+    assert!(has(&["binnacle", ""], "--version"));
+    assert_eq!(bash_complete(&["binnacle", "run", "ke"]), ["keel"]);
+    assert!(has(&["binnacle", "--root", "/tmp", "run", ""], "tether"));
+    assert!(has(
+        &["binnacle", "run", "--pointer", "/passed", ""],
+        "keel"
+    ));
+    assert!(!has(&["binnacle", "run", ""], "--root"));
+    assert!(!has(&["binnacle", "run", ""], "--format"));
+
+    // The --pointer value and engine arguments are not ours to complete.
+    assert_eq!(
+        bash_complete(&["binnacle", "run", "--pointer", ""]).len(),
+        0
+    );
+    assert_eq!(bash_complete(&["binnacle", "run", "keel", ""]).len(), 0);
+    assert_eq!(
+        bash_complete(&["binnacle", "run", "keel", "--format", ""]).len(),
+        0
+    );
+
+    assert_eq!(
+        bash_complete(&["binnacle", "doctor", "--format", ""]),
+        ["json", "table", "markdown"]
+    );
+    assert!(has(&["binnacle", "doctor", ""], "--build"));
+    assert!(!has(&["binnacle", "table", ""], "--build"));
+    assert!(has(&["binnacle", "completions", ""], "powershell"));
+}

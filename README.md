@@ -149,6 +149,24 @@ binnacle doctor --build --format table
 ```
 > **Tip**: `binnacle doctor` automatically scans local directories, `Tools/<tool>`, `../<tool>`, `~/.cargo/bin`, and your system `PATH`. You can also supply a custom root directory with `--root <path>`. For pull request gating in CI, see the [GitHub Actions Pull Request Gate Guide](docs/GITHUB_ACTIONS_GUIDE.md).
 
+### Shell Completions
+Tab-complete subcommands, flags, and all 15 tool names:
+```bash
+# bash (add to ~/.bashrc)
+eval "$(binnacle completions bash)"
+
+# zsh (add to ~/.zshrc, after `compinit`)
+source <(binnacle completions zsh)
+
+# fish
+mkdir -p ~/.config/fish/completions
+binnacle completions fish > ~/.config/fish/completions/binnacle.fish
+```
+```powershell
+# PowerShell (add to $PROFILE)
+binnacle completions powershell | Out-String | Invoke-Expression
+```
+
 ### Execute a Step or Tool
 ```bash
 # Evaluate an agent trajectory (Step 6 / keel)

@@ -1,3 +1,4 @@
+use binnacle::completions::{self, Shell};
 use binnacle::OutputFormat;
 use std::{
     env,
@@ -5,7 +6,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...]";
+const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...] | completions <bash|zsh|fish|powershell>";
 
 fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
@@ -146,6 +147,23 @@ fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_completions(args: &[String]) -> ExitCode {
+    let [raw] = args else {
+        eprintln!("error: completions needs exactly one shell: bash, zsh, fish, or powershell");
+        return ExitCode::from(2);
+    };
+    match Shell::parse(raw) {
+        Ok(shell) => {
+            print!("{}", completions::script(shell));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V") {
@@ -205,6 +223,7 @@ fn main() -> ExitCode {
         }
         Some("doctor") => cmd_doctor(&root, &args[1..], global_format),
         Some("run") => cmd_run(&root, &args[1..]),
+        Some("completions") => cmd_completions(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

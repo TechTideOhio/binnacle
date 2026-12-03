@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod completions;
+
 use serde::Serialize;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
