@@ -234,7 +234,12 @@ pub fn run_tool(root: &Path, tool: &str, args: &[String]) -> Result<Envelope, St
     let bin = find_binary(root, step.tool)
         .ok_or_else(|| format!("{} is not built under {}", step.tool, root.display()))?;
 
-    let mut cmd = Command::new(&bin);
+    // A relative `bin` is relative to the caller's directory, so resolve it before
+    // `current_dir` below moves the child somewhere else.
+    let launch = std::path::absolute(&bin)
+        .map_err(|e| format!("could not resolve {}: {e}", bin.display()))?;
+
+    let mut cmd = Command::new(launch);
     if let Some(tool_dir) = find_tool_dir(root, step.tool) {
         cmd.current_dir(tool_dir);
     }

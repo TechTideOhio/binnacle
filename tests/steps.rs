@@ -389,3 +389,39 @@ fn quiet_flag_suppresses_stdout_and_preserves_exit_codes() {
     assert_eq!(fail.status.code(), Some(1));
     assert_eq!(fail.stdout, b"");
 }
+
+#[test]
+fn run_launches_a_tool_discovered_through_a_relative_root() {
+    // `run` changes into the tool directory before launching, so a binary path
+    // that is relative to the caller's directory must still resolve.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("relative_root");
+    let direct = tmp.join("direct");
+    let nested = tmp.join("nested");
+    for tool_dir in [direct.join("keel"), nested.join("Tools").join("keel")] {
+        let bin_dir = tool_dir.join("target").join("release");
+        fs::create_dir_all(&bin_dir).expect("create stub dir");
+        let stub = bin_dir.join(format!("keel{}", std::env::consts::EXE_SUFFIX));
+        fs::copy(env!("CARGO_BIN_EXE_binnacle"), stub).expect("copy stub binary");
+    }
+
+    let cases: [(&Path, &[&str]); 4] = [
+        (&direct, &["run", "keel", "table"]),
+        (&direct, &["--root", ".", "run", "keel", "table"]),
+        (&nested, &["run", "keel", "table"]),
+        (&tmp, &["--root", "nested", "run", "keel", "table"]),
+    ];
+    for (cwd, args) in cases {
+        let out = process::Command::new(env!("CARGO_BIN_EXE_binnacle"))
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .expect("binnacle binary should launch");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?} in {}: {}",
+            cwd.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
