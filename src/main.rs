@@ -1,11 +1,11 @@
-use binnacle::OutputFormat;
+use binnacle::{CiProvider, OutputFormat};
 use std::{
     env,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...]";
+const USAGE: &str = "usage: binnacle [--root <Tools dir>] [--format <json|table|markdown>] table | doctor [--build] [--format <json|table|markdown>] | run [--quiet|-q] [--pointer </json/pointer>] <tool|step> [args...] | init [--ci github] [--force]";
 
 fn emit<T: serde::Serialize>(v: &T) -> bool {
     match serde_json::to_string_pretty(v) {
@@ -146,6 +146,53 @@ fn cmd_run(root: &Path, mut rest: &[String]) -> ExitCode {
     }
 }
 
+fn cmd_init(args: &[String]) -> ExitCode {
+    let mut ci = CiProvider::default();
+    let mut force = false;
+    let mut idx = 0;
+    while idx < args.len() {
+        match args[idx].as_str() {
+            "--ci" => {
+                let Some(raw) = args.get(idx + 1) else {
+                    eprintln!("error: --ci needs a value: github");
+                    return ExitCode::from(2);
+                };
+                match CiProvider::parse(raw) {
+                    Ok(parsed) => ci = parsed,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+                idx += 2;
+            }
+            "--force" => {
+                force = true;
+                idx += 1;
+            }
+            other => {
+                eprintln!("error: unexpected argument '{other}'");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    match binnacle::init_workflow(Path::new("."), ci, force) {
+        Ok(_) => {
+            println!("wrote {}", ci.workflow_path().display());
+            println!();
+            println!("next steps:");
+            println!("  1. edit the workflow to install the engines your repository uses and enable their gates");
+            println!("  2. check which engines binnacle can find: binnacle doctor --format table");
+            println!("  3. commit the workflow and open a pull request to see the gate run");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V") {
@@ -205,6 +252,7 @@ fn main() -> ExitCode {
         }
         Some("doctor") => cmd_doctor(&root, &args[1..], global_format),
         Some("run") => cmd_run(&root, &args[1..]),
+        Some("init") => cmd_init(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

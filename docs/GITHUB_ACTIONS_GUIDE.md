@@ -6,6 +6,8 @@ This guide provides copy-pasteable GitHub Actions workflows for gating pull requ
 
 ## 1. Fast PR Gate (Release Binary + Deterministic Assertions)
 
+> **Tip**: `binnacle init` writes a starter version of this workflow to `.github/workflows/binnacle-eval.yml` (it will not overwrite an existing file unless you pass `--force`).
+
 Use pre-compiled `binnacle` binaries verified against their `.sha256` checksum, compile or cache the standalone engines your repository uses, and publish a Markdown healthcheck summary directly to `$GITHUB_STEP_SUMMARY`:
 
 ```yaml

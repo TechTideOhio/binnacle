@@ -1,0 +1,68 @@
+# Starter Binnacle evaluation gate, written by `binnacle init --ci github`.
+# Install the TideOS engines your repository uses, then enable the gates you
+# need. See docs/GITHUB_ACTIONS_GUIDE.md in TechTideOhio/binnacle for more.
+name: Binnacle Evaluation Gate
+
+on:
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  eval-gate:
+    name: TideOS Evaluation Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo Binaries
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-tideos-eval-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install Binnacle & Required Engines
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/TechTideOhio/binnacle/main/install.sh -o install.sh
+          bash install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Install the standalone TideOS engines your gates use:
+          cargo install --git https://github.com/TechTideOhio/assay --locked
+          # cargo install --git https://github.com/TechTideOhio/keel --locked
+          # cargo install --git https://github.com/TechTideOhio/weir --locked
+
+      - name: Step 4 - Deterministic Repository Hygiene (assay)
+        run: binnacle run assay repo .
+
+      # - name: Step 6 - Agent Trajectory Efficiency Gate (keel)
+      #   run: binnacle run --pointer /passed keel check --suite evals/trajectories.toml --root .
+
+      # - name: Step 12 - Non-Compensatory PR Regression Gate (weir)
+      #   run: |
+      #     binnacle run weir gate \
+      #       --spec evals/weir.toml \
+      #       --baseline evals/baseline.jsonl \
+      #       --candidate evals/candidate.jsonl
+
+      - name: Publish Binnacle Health Summary
+        if: always()
+        # `doctor` exits 1 while any of the 15 engines is missing; the gates
+        # above decide whether the job passes.
+        run: |
+          {
+            echo "## Binnacle Evaluator Health"
+            echo ""
+            binnacle doctor --format markdown || true
+          } >> "$GITHUB_STEP_SUMMARY"
