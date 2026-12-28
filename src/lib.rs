@@ -124,6 +124,75 @@ impl OutputFormat {
     }
 }
 
+/// CI provider a starter workflow can be written for by `binnacle init`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CiProvider {
+    #[default]
+    Github,
+}
+
+impl CiProvider {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "github" => Ok(Self::Github),
+            other => Err(format!("unknown CI provider '{other}' (expected github)")),
+        }
+    }
+
+    /// Path of the starter workflow, relative to the repository root.
+    #[must_use]
+    pub fn workflow_path(self) -> &'static Path {
+        match self {
+            Self::Github => Path::new(".github/workflows/binnacle-eval.yml"),
+        }
+    }
+
+    /// Contents of the starter workflow.
+    #[must_use]
+    pub fn workflow_template(self) -> &'static str {
+        match self {
+            Self::Github => GITHUB_WORKFLOW_TEMPLATE,
+        }
+    }
+}
+
+/// Starter GitHub Actions workflow written by `binnacle init --ci github`.
+pub const GITHUB_WORKFLOW_TEMPLATE: &str = include_str!("../templates/binnacle-eval.yml");
+
+/// Write the starter workflow for `ci` under the repository root `repo`, creating parent
+/// directories as needed, and return its path.
+///
+/// Fails closed: an existing file is left untouched unless `force` is set.
+pub fn init_workflow(repo: &Path, ci: CiProvider, force: bool) -> Result<PathBuf, String> {
+    let path = repo.join(ci.workflow_path());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    if force {
+        options.create(true).truncate(true);
+    } else {
+        // `create_new` refuses an existing file atomically, so nothing is overwritten
+        // between a check and the write.
+        options.create_new(true);
+    }
+    let mut file = options.open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!(
+                "{} already exists; pass --force to overwrite it",
+                path.display()
+            )
+        } else {
+            format!("could not write {}: {e}", path.display())
+        }
+    })?;
+    std::io::Write::write_all(&mut file, ci.workflow_template().as_bytes())
+        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
 #[derive(Serialize)]
 pub struct Envelope {
     pub step: u8,

@@ -389,3 +389,68 @@ fn quiet_flag_suppresses_stdout_and_preserves_exit_codes() {
     assert_eq!(fail.status.code(), Some(1));
     assert_eq!(fail.stdout, b"");
 }
+
+fn binnacle_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_binnacle"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("binnacle binary should launch")
+}
+
+#[test]
+fn init_writes_github_workflow_and_prints_next_steps() {
+    let repo = scratch("init_writes");
+    let workflow = repo.join(".github/workflows/binnacle-eval.yml");
+
+    let out = binnacle_in(&repo, &["init"]);
+    assert_eq!(out.status.code(), Some(0));
+    let written = fs::read_to_string(&workflow).expect("workflow written");
+    assert_eq!(written, binnacle::GITHUB_WORKFLOW_TEMPLATE);
+    assert!(written.contains("binnacle run assay repo ."));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(".github"));
+    assert!(stdout.contains("binnacle doctor --format table"));
+
+    // `--ci github` is the same as the default.
+    let explicit = scratch("init_explicit_ci");
+    let out = binnacle_in(&explicit, &["init", "--ci", "github"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(explicit
+        .join(".github/workflows/binnacle-eval.yml")
+        .is_file());
+}
+
+#[test]
+fn init_refuses_to_overwrite_without_force() {
+    let repo = scratch("init_refuses");
+    let workflow = repo.join(".github/workflows/binnacle-eval.yml");
+    fs::create_dir_all(workflow.parent().expect("parent")).expect("create workflows dir");
+    fs::write(&workflow, "name: mine\n").expect("write existing workflow");
+
+    let out = binnacle_in(&repo, &["init"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--force"));
+    assert_eq!(fs::read_to_string(&workflow).expect("read"), "name: mine\n");
+
+    let out = binnacle_in(&repo, &["init", "--force"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        fs::read_to_string(&workflow).expect("read"),
+        binnacle::GITHUB_WORKFLOW_TEMPLATE
+    );
+}
+
+#[test]
+fn init_rejects_unknown_ci_and_arguments() {
+    let repo = scratch("init_usage");
+    for args in [
+        &["init", "--ci", "gitlab"][..],
+        &["init", "--ci"][..],
+        &["init", "--bogus"][..],
+    ] {
+        let out = binnacle_in(&repo, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert!(!repo.join(".github").exists());
+}

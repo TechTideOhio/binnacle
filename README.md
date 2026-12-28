@@ -169,6 +169,17 @@ binnacle run --quiet assay repo .
 > binnacle's own flags go between `run` and the tool name; everything after the tool name is passed to the tool unchanged.
 > `--pointer ""` prints the whole envelope as compact JSON. The `--pointer=/x` form is not supported; use `--pointer /x`.
 
+### Scaffold a CI Workflow
+```bash
+# Write a starter GitHub Actions gate to .github/workflows/binnacle-eval.yml in the current directory
+binnacle init
+binnacle init --ci github
+
+# Replace an existing binnacle-eval.yml
+binnacle init --force
+```
+> `binnacle init` refuses to overwrite an existing workflow unless `--force` is passed. The starter workflow installs `assay` and runs its hygiene gate; edit it to install the engines your repository uses and enable their gates, then check discovery with `binnacle doctor --format table`.
+
 ---
 
 ## Architectural Foundations
